@@ -1,96 +1,74 @@
 # MovieGuesser
 
-*A Letterboxd game* — jeux de devinettes pour cinéphiles. Premier mode : le duel
-hot-seat « Guess the Rank » — un film s'affiche, chacun devine en secret son rang
-dans un classement Letterboxd, le plus proche gagne. D'autres mini-jeux suivront
-(deviner des titres, des réalisateurs…).
+[![Deploy](https://github.com/illanseghir0/movieguesser/actions/workflows/deploy.yml/badge.svg)](https://github.com/illanseghir0/movieguesser/actions/workflows/deploy.yml)
 
-**Jouer :** ouvrir le site, coller l'URL de n'importe quelle liste Letterboxd classée
-(ex. [Top 250 Films with the Most Fans](https://letterboxd.com/official/list/top-250-films-with-the-most-fans/)),
-entrer les noms, lancer.
+**Play it: [movieguesser.fr](https://movieguesser.fr)** (the game is in French).
 
-## Fonctionnalités
+A movie poster appears. Where does this film rank in Letterboxd's Top 500? Each player guesses the rank in secret, and the closest guess wins the round.
 
-- **Catalogue curaté de classements** (table Supabase `lists`, films en JSONB) :
-  l'utilisateur choisit dans un carrousel, aucune URL à saisir. Le catalogue
-  s'alimente avec `scripts/ingest_lists.py` (génère `supabase/seed_lists.sql`
-  à coller dans le SQL Editor). Sans DB, catalogue de secours embarqué chargé
-  via proxys CORS publics
-- Affiches portrait, année et réalisateur récupérés à la demande, film par film
-- Cache localStorage par liste (7 jours) ; la dernière liste jouée est restaurée au retour
-- Deux modes : nombre de manches (1 pt/manche) ou course aux points
-  (le vainqueur d'une manche marque l'écart entre les deux estimations)
-- Ordre de passage alterné, aléatoire ou fixe ; écran « Entracte » pour passer le téléphone
-- Révélation animée en trois temps sur la ligne 1 → N, générique de fin avec stats et récap
-- **Profils joueurs** (Supabase) : compte email/mot de passe, pseudo, stats persistées
-  (parties, victoires, meilleur écart) — le profil connecté joue en Joueur 1
+I love cinema, and I wanted to make a small, friendly game to play with friends around that passion. It is a personal project that I designed, built and deployed on my own in July 2026. It started as a single HTML page and grew into a Vue app with accounts, a competitive mode and online play.
 
-## Stack
+## Game modes
 
-Vue 3 (Composition API) + TypeScript + Pinia + Vite. Backend : Supabase (auth + Postgres),
-optionnel — sans configuration Supabase, le jeu fonctionne intégralement en local,
-le code profils est même exclu du bundle par tree-shaking.
+- **Local duel**: two players on the same screen.
+  - Each round shows a film. Each player types a rank in secret: an *Entracte* screen hides the other player's guess before handing over the device.
+  - An animated reveal places both guesses and the true rank on a line from 1 to N.
+  - Two scoring modes: a fixed number of rounds (1 point per round won), or a race to a target score (the winner of a round scores the gap between the two guesses).
+  - Optional turn timer, alternating or random turn order, and end credits with stats.
+- **Competition**: a solo challenge with rules set by me (ranking, number of rounds, timer), and a global leaderboard.
+  - Each round is worth `ceil((list size - gap) / 10)` points, so short and long rankings are comparable.
+  - One attempt per player and per challenge. Without an account you can play, but you are not ranked.
+- **Online with friends**: a friend list, invitations and rooms, then a two-player duel played in real time.
+  - Both guesses are made at the same time and stay secret.
+  - The host's browser deals the films and announces the verdicts over a Supabase Realtime channel.
+
+The rankings are real Letterboxd lists: the Top 500, the 250 films with the most fans, the top 250 by women directors, and a monthly report.
+
+## How it is built
+
+- **Front end**: Vue 3 (Composition API), TypeScript in strict mode, Pinia, vue-router and Vite. It is hosted on GitHub Pages with a custom domain.
+- **Back end**: Supabase, an optional part.
+  - Postgres holds the rankings, profiles, challenges, friends and rooms. Row-level security policies protect every table.
+  - Every score is written through `security definer` functions that check bounds and rate limits. Clients never write a score directly.
+  - Sign-in uses a one-time code sent by email, with no password. The emails go out from the site's own domain through Resend.
+  - Without Supabase, the local duel still works. The Top 500 ships with the site, and the other rankings are fetched through public CORS proxies.
+- **Data**:
+  - `scripts/ingest_lists.py` (Python) scrapes the public Letterboxd lists. It also takes each film's poster and director from the film's page.
+  - It stores each ranking as JSONB in Postgres.
+  - A GitHub Actions job re-ran it every Monday, because the official lists change every week.
+  - The app downloads a light catalogue at start-up, then only the ranking that is chosen. It keeps that ranking in a 24-hour cache.
+- **Quality**:
+  - 80 Vitest tests cover the game logic, the stores, the list parsing and the turn timer;
+  - every push runs type checking, tests and the build before deploying;
+  - [`docs/SECURITY.md`](docs/SECURITY.md) records a security audit of the database rules, probed as an anonymous user and as signed-in users (in French).
+- **AI assistance**: I developed it with an AI coding assistant (Claude Code). [`CLAUDE.md`](CLAUDE.md) is its working brief (in French).
 
 ```
-src/
-  App.vue                  racine : backdrop, router-view
-  router.ts                routes (/seance, /profil, /jeu, /fin) + guards
-  types.ts                 Film, RoundResult, Profile
-  lib/
-    letterboxd.ts          fonctions pures : proxys CORS, parsing listes/films
-    telemetry.ts           compteurs d'erreurs + report vers error_events
-    supabase.ts            client Supabase (null si non configuré)
-    env.ts                 prefers-reduced-motion
-  stores/                  Pinia
-    list.ts                liste chargée, cache localStorage, métadonnées film
-    settings.ts            réglages persistants (mode, manches, objectif, ordre)
-    game.ts                boucle de jeu : manches, révélation, scores, fin
-    profile.ts             session Supabase + profil + stats
-  components/
-    TheHeader.vue          titre + chip profil/connexion
-    HomeScreen.vue         accueil : liste, joueurs, citation
-    SettingsScreen.vue     paramètres + films.json local
-    PlayScreen.vue         scoreboard, affiche, devinette, verdict
-    RevealLine.vue         la ligne de révélation 1 -> N (chorégraphie)
-    EndScreen.vue          générique de fin, stats, récap, confetti
-    HandoffOverlay.vue     entracte (passage de l'écran)
-    AuthModal.vue          connexion / création de profil
-supabase/schema.sql        table profiles + RLS (à exécuter une fois)
-supabase/hardening.sql     RPC record_game + télémétrie (à exécuter une fois)
-supabase/seed_lists.sql    catalogue enrichi, généré par ingest_lists.py
-scrape.py                  scraper Python optionnel -> films.json
-public/films.json          Top 500 pré-scrapé (liste par défaut)
+src/components/   one Vue component per screen (home, setup, play, reveal, end credits, profile, lobby…)
+src/stores/       game loop, duel, competition, rooms, friends, profile, settings, rankings
+src/lib/          Supabase client, turn timer, Letterboxd parsing, telemetry
+supabase/*.sql    schema, security policies and functions, one file per feature
+scripts/          ranking ingestion (Python)
+tests/            Vitest
 ```
 
-## Développement
+## Current status
+
+The local duel works on [movieguesser.fr](https://movieguesser.fr). In December 2026, the Supabase project is offline. Until it is restored, sign-in, profiles, the competition and online play do not work, and the weekly ranking refresh is stopped.
+
+## Run it locally
 
 ```bash
 pnpm install
 pnpm dev        # http://localhost:5173
-pnpm typecheck  # vue-tsc
-pnpm test       # vitest (logique de jeu, stores, parsing)
+pnpm typecheck
+pnpm test
 pnpm build      # -> dist/
 ```
 
-## Configurer les profils (Supabase)
+Without a `.env.local` file, the app runs without accounts. To enable them:
+1. create a Supabase project;
+2. run the files in `supabase/` in its SQL editor;
+3. copy `.env.example` to `.env.local` and fill in the project URL and its public (anon) key.
 
-1. Créer un projet sur [supabase.com](https://supabase.com) (gratuit).
-2. Dans le **SQL Editor**, exécuter `supabase/schema.sql`.
-3. Copier `.env.example` vers `.env.local` et remplir `VITE_SUPABASE_URL` et
-   `VITE_SUPABASE_ANON_KEY` (Dashboard → Settings → API).
-4. Pour le site déployé : ajouter ces deux valeurs comme **secrets Actions** du repo
-   GitHub (`Settings → Secrets and variables → Actions`), mêmes noms.
-
-Sans ces étapes, le bouton « Connexion » n'apparaît pas et tout le reste fonctionne.
-
-## Déploiement
-
-GitHub Actions (`.github/workflows/deploy.yml`) : typecheck + build + publication sur
-GitHub Pages à chaque push sur `main`. La source Pages du repo doit être réglée sur
-« GitHub Actions ».
-
-## Limites connues
-
-Le contournement CORS repose sur des proxys publics (allorigins, codetabs, corsproxy) —
-gratuits mais sans garantie. Pour fiabiliser : une Supabase Edge Function ou une
-Cloudflare Worker en proxy dédié, à brancher dans `PROXIES` (`src/lib/letterboxd.ts`).
+MovieGuesser is not affiliated with Letterboxd. Rankings and film data come from public Letterboxd pages.
